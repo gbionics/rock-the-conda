@@ -51,8 +51,26 @@ def _requirement_groups(value: Any) -> Iterator[Any]:
             yield from _requirement_groups(item)
 
 
-def _context(text: str, recipe: dict[str, Any]) -> dict[str, Any]:
-    context = dict(recipe.get("context", {}))
+def _context(text: str, recipe: dict[str, Any], expressions: dict[str, str]) -> dict[str, Any]:
+    context: dict[str, Any] = {}
+    # v1 context entries may be templates referring to earlier entries or to
+    # variant keys with defaults (e.g. `suffix: ${{ suffix | default("") }}`).
+    # Evaluate them in order; entries depending on unknown variants are dropped.
+    for key, value in (recipe.get("context") or {}).items():
+        if not isinstance(value, str) or "ROCK_TEMPLATE_" not in value:
+            context[key] = value
+            continue
+        try:
+            if re.fullmatch(r"ROCK_TEMPLATE_\d+", value):
+                context[key] = _ENV.compile_expression(expressions[value].strip())(context)
+            else:
+                context[key] = re.sub(
+                    r"ROCK_TEMPLATE_\d+",
+                    lambda match: str(_ENV.compile_expression(expressions[match[0]].strip())(context)),
+                    value,
+                )
+        except (jinja2.TemplateError, TypeError, ValueError):
+            continue
     # Only evaluate assignments that can be resolved from local constants.
     for match in re.finditer(r"\{%\s*set\s+(\w+)\s*=\s*(.*?)%\}", text, re.DOTALL):
         try:
@@ -74,7 +92,7 @@ def _dependency_name(requirement: str, expressions: dict[str, str], context: dic
             return ""
         try:
             result = _ENV.compile_expression(expression.strip())(context)
-            if result is None or result == "" or isinstance(result, jinja2.Undefined):
+            if result is None or isinstance(result, jinja2.Undefined):
                 unresolved = True
                 return ""
             return str(result)
@@ -119,7 +137,7 @@ def read_recipe(path: Path) -> tuple[dict[str, Any], dict[str, str], dict[str, A
     # v0 recipes commonly repeat build-string keys under line selectors.
     yaml.allow_duplicate_keys = True
     recipe = yaml.load(sanitized) or {}
-    return recipe, expressions, _context(text, recipe)
+    return recipe, expressions, _context(text, recipe, expressions)
 
 
 def packages_from_recipe(path: Path) -> dict[str, set[str]]:

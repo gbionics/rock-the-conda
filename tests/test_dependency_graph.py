@@ -6,7 +6,7 @@ import xml.etree.ElementTree as ET
 import pytest
 
 from rock_the_conda.dependency_graph import (
-    build_graph, conda_forge_packages, graph_dot, main, published_recipes,
+    build_graph, conda_forge_packages, graph_dot, main, published_recipes, ready_recipes,
     recipe_supports_rocm, rocm_ready_recipes, upstream_supports_rocm,
     staged_recipe_prs,
 )
@@ -122,12 +122,14 @@ outputs:
     recipes = {"hipcub": path, "other": other}
     assert published_recipes(recipes, {"hipcub", "other"}) == {"hipcub", "other"}
     assert published_recipes(recipes, {"unrelated"}) == set()
+    libdivide = {"libdivide": write_recipe(tmp_path, "recipes/libdivide", "package:\n  name: libdivide\n")}
+    assert published_recipes(libdivide, {"libdivide-devel"}) == {"libdivide"}
     published = published_recipes(recipes, {"libhipcub-devel"})
     assert published == {"hipcub"}
     dot = graph_dot(recipes, set(), tmp_path, published)
     nodes = {line.strip().split()[0]: line for line in dot.splitlines() if "tooltip=" in line}
     assert 'fillcolor="#73c476"' in nodes['"hipcub"']
-    assert 'fillcolor="#fde725"' in nodes['"other"']
+    assert 'fillcolor="#f5b700"' in nodes['"other"']
 
 
 def test_channeldata_download_and_invalid_snapshot(tmp_path):
@@ -264,9 +266,27 @@ def test_graph_has_legend_and_correct_links_and_green_takes_precedence(tmp_path)
     assert 'URL="https://github.com/conda-forge/rocm-core-feedstock"' in nodes['"rocm-core"']
     assert 'fillcolor="#6baed6"' in nodes['"rocprim"']
     assert 'URL="https://github.com/conda-forge/staged-recipes/pull/2"' in nodes['"rocprim"']
-    assert 'fillcolor="#fde725"' in nodes['"new-package"']
+    assert 'fillcolor="#f5b700"' in nodes['"new-package"']
     assert 'URL="https://github.com/gbionics/rock-the-conda/blob/main/recipes/new-package/recipe.yaml"' in nodes['"new-package"']
     assert 'Green: conda-forge' in dot and 'Blue: open staged-recipes PR' in dot and 'Yellow:' in dot
+    assert 'Golden yellow: ready to package or enable ROCm/HIP' in dot
+
+
+def test_golden_yellow_requires_all_dependencies_green(tmp_path):
+    recipes = {
+        name: write_recipe(tmp_path, f"recipes/{name}", f"package:\n  name: {name}\n")
+        for name in ("core", "staged", "ready", "blocked", "pytorch-cpu")
+    }
+    edges = {("core", "ready"), ("core", "blocked"), ("staged", "blocked"), ("core", "pytorch-cpu")}
+    published, staged = {"core"}, {"staged": "https://github.com/conda-forge/staged-recipes/pull/3"}
+    assert ready_recipes(recipes, edges, published, staged) == {"ready", "pytorch-cpu"}
+    dot = graph_dot(recipes, edges, tmp_path, published, staged, published | {"pytorch-cpu"})
+    nodes = {line.strip().split()[0]: line for line in dot.splitlines() if "tooltip=" in line}
+    assert 'fillcolor="#f5b700"' in nodes['"ready"']
+    assert "all dependencies are on conda-forge" in nodes['"ready"']
+    assert "enable ROCm/HIP in the conda-forge feedstock" in nodes['"pytorch-cpu"']
+    assert 'fillcolor="#fde725"' in nodes['"blocked"']
+    assert "Waiting on: staged" in nodes['"blocked"']
 
 
 @pytest.mark.skipif(shutil.which("dot") is None, reason="Graphviz not installed")
@@ -288,4 +308,4 @@ def test_cli_renders_valid_svg_and_saves_dot(tmp_path, capsys):
              for element in svg.iter("{http://www.w3.org/2000/svg}a")}
     assert "https://github.com/conda-forge/core-feedstock" in links
     assert "https://github.com/gbionics/rock-the-conda/blob/main/recipes/consumer/recipe.yaml" in links
-    assert "2 recipes, 1 dependencies; 1 green recipes, 0 blue recipes" in capsys.readouterr().out
+    assert "2 recipes, 1 dependencies; 1 green recipes, 0 blue recipes, 1 golden yellow recipes" in capsys.readouterr().out

@@ -5,7 +5,31 @@ from pathlib import Path
 import pytest
 
 from rock_the_conda.pinning import PinningError, update_pinning
-from rock_the_conda.recipe_dependencies import dependencies_from_recipes
+from rock_the_conda.recipe_dependencies import dependencies_from_recipes, packages_from_recipe
+
+
+def test_v1_templated_context_in_output_names(tmp_path):
+    path = tmp_path / "recipe.yaml"
+    path.write_text('''
+context:
+  suffix: ${{ suffix | default("") }}
+  gpu: ${{ cuda_compiler_version != "None" }}
+recipe:
+  name: example-split
+outputs:
+  - package:
+      name: example${{ suffix }}-cpp
+    requirements:
+      host: [libfoo]
+  - package:
+      name: example${{ suffix }}
+    requirements:
+      run:
+        - ${{ pin_subpackage('example' ~ suffix ~ '-cpp') }}
+''')
+    assert packages_from_recipe(path) == {
+        "example-cpp": {"libfoo"}, "example": {"example-cpp"},
+    }
 
 
 def test_v1_outputs_tests_and_both_branches(tmp_path):

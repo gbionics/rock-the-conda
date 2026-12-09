@@ -4,10 +4,14 @@ from __future__ import annotations
 
 import argparse
 from concurrent.futures import ThreadPoolExecutor
+from functools import cache
 import json
+import os
 from pathlib import Path
 import re
+import shutil
 import subprocess
+import sys
 from tempfile import TemporaryDirectory
 from urllib.parse import quote
 
@@ -28,6 +32,11 @@ ROCM_VARIANT_FEEDSTOCKS = {
         "flash-attn", "libmagma", "librealsense", "llama.cpp", "onnxruntime",
         "pytorch-cpu", "torchcodec", "torchvision", "triton", "warp-lang",
     )
+}
+# Recipes whose conda-forge feedstock publishes the same project under other
+# package names than our recipe outputs (e.g. header-only `-devel` packages).
+CONDA_FORGE_ALIASES = {
+    "libdivide": {"libdivide-devel"},
 }
 _ROCM_PACKAGE = re.compile(
     r"^(?:rocm-|hip(?:-|cc$)|lib(?:amdhip|hip|roc|miopen)|"
@@ -51,7 +60,9 @@ def conda_forge_packages(snapshot: Path | None = None) -> set[str]:
 def published_recipes(recipes: dict[str, Path], packages: set[str]) -> set[str]:
     """Match current outputs or a recipe's original package name in the channel."""
     return {recipe for recipe, path in recipes.items()
-            if recipe in packages or packages.intersection(packages_from_recipe(path))}
+            if recipe in packages
+            or packages.intersection(packages_from_recipe(path))
+            or packages.intersection(CONDA_FORGE_ALIASES.get(recipe, ()))}
 
 
 def recipe_supports_rocm(path: Path) -> bool:
@@ -116,10 +127,23 @@ def rocm_ready_recipes(published: set[str], snapshot: Path | None = None) -> set
         }
 
 
+@cache
+def _github_headers() -> dict[str, str]:
+    """Authenticate API calls when possible: anonymous clients get 60 requests/hour."""
+    token = os.environ.get("GITHUB_TOKEN") or os.environ.get("GH_TOKEN")
+    if not token and shutil.which("gh"):
+        result = subprocess.run(["gh", "auth", "token"], capture_output=True, text=True)
+        token = result.stdout.strip() if result.returncode == 0 else ""
+    headers = {"Accept": "application/vnd.github+json"}
+    if token:
+        headers["Authorization"] = f"Bearer {token}"
+    return headers
+
+
 def _github_pages(url: str) -> list[dict]:
     result = []
     while url:
-        response = requests.get(url, timeout=60)
+        response = requests.get(url, headers=_github_headers(), timeout=60)
         response.raise_for_status()
         result.extend(response.json())
         url = response.links.get("next", {}).get("url")
@@ -232,17 +256,33 @@ def build_graph(base_dir: Path) -> tuple[dict[str, Path], set[tuple[str, str]]]:
     return recipes, edges
 
 
+def ready_recipes(recipes: dict[str, Path], edges: set[tuple[str, str]],
+                  published: set[str] | None = None,
+                  staged: dict[str, str] | None = None) -> set[str]:
+    """Recipes not yet green or blue whose in-graph dependencies are all green."""
+    published = published or set()
+    blocked = {consumer for dependency, consumer in edges if dependency not in published}
+    return set(recipes) - published - set(staged or {}) - blocked
+
+
 def graph_dot(recipes: dict[str, Path], edges: set[tuple[str, str]], base_dir: Path,
               published: set[str] | None = None,
-              staged: dict[str, str] | None = None) -> str:
-    """Use migration-style ellipses and a top-to-bottom dependency layout."""
+              staged: dict[str, str] | None = None,
+              published_any: set[str] | None = None) -> str:
+    """Use migration-style ellipses and a top-to-bottom dependency layout.
+
+    Golden yellow marks recipes that are neither green nor blue but whose
+    in-graph dependencies are all green: they can be submitted (or ROCm/HIP
+    enabled upstream) now. Plain yellow recipes still wait on dependencies.
+    """
+    ready = ready_recipes(recipes, edges, published, staged)
     lines = [
         "digraph dependencies {",
         '  graph [rankdir=TB, labelloc=t, label=<',
         '    <TABLE BORDER="0" CELLBORDER="0" CELLSPACING="6" CELLPADDING="5">',
-        '      <TR><TD COLSPAN="3">Conda recipe dependencies (dependency → dependent)</TD></TR>',
-        '      <TR><TD BGCOLOR="#73c476">Green: conda-forge</TD><TD BGCOLOR="#6baed6">Blue: open staged-recipes PR</TD><TD BGCOLOR="#fde725">Yellow: no qualifying feedstock or open PR</TD></TR>',
-        '      <TR><TD COLSPAN="3">Green requires upstream ROCm/HIP support for general-purpose GPU packages.</TD></TR>',
+        '      <TR><TD COLSPAN="4">Conda recipe dependencies (dependency → dependent)</TD></TR>',
+        '      <TR><TD BGCOLOR="#73c476">Green: conda-forge</TD><TD BGCOLOR="#6baed6">Blue: open staged-recipes PR</TD><TD BGCOLOR="#f5b700">Golden yellow: ready to package or enable ROCm/HIP</TD><TD BGCOLOR="#fde725">Yellow: waiting on dependencies</TD></TR>',
+        '      <TR><TD COLSPAN="4">Green requires upstream ROCm/HIP support for general-purpose GPU packages.</TD></TR>',
         '    </TABLE>>];',
         '  node [shape=ellipse, style=filled, fillcolor="#fde725", color=black];',
     ]
@@ -263,9 +303,18 @@ def graph_dot(recipes: dict[str, Path], edges: set[tuple[str, str]], base_dir: P
             color = "#6baed6"
             url = staged[recipe]
             tooltip = f"{path.relative_to(base_dir).as_posix()} — Open staged-recipes PR: {url}"
+        elif recipe in ready:
+            color = "#f5b700"
+            url = recipe_url(path, base_dir)
+            tooltip += " — Ready: " + ("enable ROCm/HIP in the conda-forge feedstock"
+                                       if recipe in ROCM_VARIANT_FEEDSTOCKS and recipe in (published_any or set())
+                                       else "all dependencies are on conda-forge")
         else:
             color = "#fde725"
             url = recipe_url(path, base_dir)
+            waiting = sorted(dep for dep, consumer in edges
+                             if consumer == recipe and dep not in (published or set()))
+            tooltip += " — Waiting on: " + ", ".join(waiting)
         lines.append(f"  {json.dumps(recipe)} [tooltip={json.dumps(tooltip)}, "
                      f"fillcolor={json.dumps(color)}, URL={json.dumps(url)}, target=\"_blank\"];")
     for dependency, dependent in sorted(edges):
@@ -293,10 +342,19 @@ def main(argv: list[str] | None = None) -> None:
         snapshot = base_dir / args.conda_forge_channeldata if args.conda_forge_channeldata else None
         published = published_recipes(recipes, conda_forge_packages(snapshot))
         upstream_snapshot = base_dir / args.conda_forge_recipes if args.conda_forge_recipes else None
-        ready = rocm_ready_recipes(published, upstream_snapshot)
+        green = rocm_ready_recipes(published, upstream_snapshot)
         staged_snapshot = base_dir / args.staged_recipes_prs if args.staged_recipes_prs else None
-        staged = staged_recipe_prs(recipes, staged_snapshot)
-        source = graph_dot(recipes, edges, base_dir, ready, staged)
+        try:
+            staged = staged_recipe_prs(recipes, staged_snapshot)
+        except requests.RequestException as error:
+            # Staged-recipes PRs only add blue highlighting; still draw the graph.
+            if staged_snapshot:
+                raise
+            print(f"Warning: skipping staged-recipes PR check ({error}); set GITHUB_TOKEN "
+                  "or run 'gh auth login' to avoid GitHub API rate limits", file=sys.stderr)
+            staged = {}
+        source = graph_dot(recipes, edges, base_dir, green, staged, published)
+        golden = ready_recipes(recipes, edges, green, staged)
         output = base_dir / args.output
         output.parent.mkdir(parents=True, exist_ok=True)
         if args.dot:
@@ -314,7 +372,8 @@ def main(argv: list[str] | None = None) -> None:
     except ValueError as error:
         parser.exit(1, f"{error}\n")
     print(f"Wrote {output} ({len(recipes)} recipes, {len(edges)} dependencies; "
-          f"{len(ready)} green recipes, {len(set(staged) - ready)} blue recipes)")
+          f"{len(green)} green recipes, {len(set(staged) - green)} blue recipes, "
+          f"{len(golden)} golden yellow recipes)")
 
 
 if __name__ == "__main__":
