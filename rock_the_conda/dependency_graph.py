@@ -256,6 +256,32 @@ def build_graph(base_dir: Path) -> tuple[dict[str, Path], set[tuple[str, str]]]:
     return recipes, edges
 
 
+def transitive_reduction(edges: set[tuple[str, str]]) -> set[tuple[str, str]]:
+    """Drop edges implied by a longer path, for drawing only.
+
+    Almost every recipe depends on rocm-core, rocm-cmake and hip directly, so
+    drawing all 250+ edges hides the structure. Reachability is unchanged:
+    a recipe still sits downstream of everything it depends on.
+    """
+    successors: dict[str, set[str]] = {}
+    for dependency, dependent in edges:
+        successors.setdefault(dependency, set()).add(dependent)
+
+    @cache
+    def reachable(node: str) -> frozenset[str]:
+        result = set()
+        for successor in successors.get(node, ()):
+            result.add(successor)
+            result |= reachable(successor)
+        return frozenset(result)
+
+    return {
+        (dependency, dependent) for dependency, dependent in edges
+        if not any(dependent in reachable(other)
+                   for other in successors[dependency] if other != dependent)
+    }
+
+
 def ready_recipes(recipes: dict[str, Path], edges: set[tuple[str, str]],
                   published: set[str] | None = None,
                   staged: dict[str, str] | None = None) -> set[str]:
@@ -268,23 +294,29 @@ def ready_recipes(recipes: dict[str, Path], edges: set[tuple[str, str]],
 def graph_dot(recipes: dict[str, Path], edges: set[tuple[str, str]], base_dir: Path,
               published: set[str] | None = None,
               staged: dict[str, str] | None = None,
-              published_any: set[str] | None = None) -> str:
-    """Use migration-style ellipses and a top-to-bottom dependency layout.
+              published_any: set[str] | None = None,
+              reduce: bool = True) -> str:
+    """Draw a left-to-right dependency layout, transitively reduced by default.
 
     Golden yellow marks recipes that are neither green nor blue but whose
     in-graph dependencies are all green: they can be submitted (or ROCm/HIP
     enabled upstream) now. Plain yellow recipes still wait on dependencies.
+    Colors always use the full edge set; `reduce` only affects drawn edges.
     """
     ready = ready_recipes(recipes, edges, published, staged)
+    drawn = transitive_reduction(edges) if reduce else edges
+    note = ("Edges implied by a longer path are not drawn." if reduce
+            else "All direct dependencies are drawn.")
     lines = [
         "digraph dependencies {",
-        '  graph [rankdir=TB, labelloc=t, label=<',
+        '  graph [rankdir=LR, splines=spline, nodesep=0.2, ranksep=0.9, fontname="Helvetica", labelloc=t, label=<',
         '    <TABLE BORDER="0" CELLBORDER="0" CELLSPACING="6" CELLPADDING="5">',
-        '      <TR><TD COLSPAN="4">Conda recipe dependencies (dependency → dependent)</TD></TR>',
+        f'      <TR><TD COLSPAN="4">Conda recipe dependencies (dependency → dependent). {note}</TD></TR>',
         '      <TR><TD BGCOLOR="#73c476">Green: conda-forge</TD><TD BGCOLOR="#6baed6">Blue: open staged-recipes PR</TD><TD BGCOLOR="#f5b700">Golden yellow: ready to package or enable ROCm/HIP</TD><TD BGCOLOR="#fde725">Yellow: waiting on dependencies</TD></TR>',
         '      <TR><TD COLSPAN="4">Green requires upstream ROCm/HIP support for general-purpose GPU packages.</TD></TR>',
         '    </TABLE>>];',
-        '  node [shape=ellipse, style=filled, fillcolor="#fde725", color=black];',
+        '  node [shape=box, style="filled,rounded", fillcolor="#fde725", color=black, fontname="Helvetica", fontsize=12, margin="0.12,0.04"];',
+        '  edge [color="#555555", arrowsize=0.7];',
     ]
     for recipe, path in sorted(recipes.items()):
         tooltip = str(path.relative_to(base_dir).as_posix())
@@ -317,7 +349,7 @@ def graph_dot(recipes: dict[str, Path], edges: set[tuple[str, str]], base_dir: P
             tooltip += " — Waiting on: " + ", ".join(waiting)
         lines.append(f"  {json.dumps(recipe)} [tooltip={json.dumps(tooltip)}, "
                      f"fillcolor={json.dumps(color)}, URL={json.dumps(url)}, target=\"_blank\"];")
-    for dependency, dependent in sorted(edges):
+    for dependency, dependent in sorted(drawn):
         lines.append(f"  {json.dumps(dependency)} -> {json.dumps(dependent)};")
     lines.append("}")
     return "\n".join(lines) + "\n"
@@ -329,6 +361,8 @@ def main(argv: list[str] | None = None) -> None:
     parser.add_argument("--output", type=Path, default=Path("recipe_dependencies.svg"),
                         help="SVG output, relative to the repository root")
     parser.add_argument("--dot", type=Path, help="Also save the Graphviz DOT source")
+    parser.add_argument("--all-edges", action="store_true",
+                        help="Draw every direct dependency instead of the transitive reduction")
     parser.add_argument("--conda-forge-channeldata", type=Path,
                         help="Use a saved conda-forge channeldata.json instead of downloading it")
     parser.add_argument("--conda-forge-recipes", type=Path,
@@ -353,7 +387,8 @@ def main(argv: list[str] | None = None) -> None:
             print(f"Warning: skipping staged-recipes PR check ({error}); set GITHUB_TOKEN "
                   "or run 'gh auth login' to avoid GitHub API rate limits", file=sys.stderr)
             staged = {}
-        source = graph_dot(recipes, edges, base_dir, green, staged, published)
+        source = graph_dot(recipes, edges, base_dir, green, staged, published,
+                           reduce=not args.all_edges)
         golden = ready_recipes(recipes, edges, green, staged)
         output = base_dir / args.output
         output.parent.mkdir(parents=True, exist_ok=True)

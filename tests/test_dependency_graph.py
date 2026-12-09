@@ -1,5 +1,6 @@
 import shutil
 import json
+from pathlib import Path
 from unittest.mock import Mock, patch
 import xml.etree.ElementTree as ET
 
@@ -7,6 +8,7 @@ import pytest
 
 from rock_the_conda.dependency_graph import (
     build_graph, conda_forge_packages, graph_dot, main, published_recipes, ready_recipes,
+    transitive_reduction,
     recipe_supports_rocm, rocm_ready_recipes, upstream_supports_rocm,
     staged_recipe_prs,
 )
@@ -309,3 +311,16 @@ def test_cli_renders_valid_svg_and_saves_dot(tmp_path, capsys):
     assert "https://github.com/conda-forge/core-feedstock" in links
     assert "https://github.com/gbionics/rock-the-conda/blob/main/recipes/consumer/recipe.yaml" in links
     assert "2 recipes, 1 dependencies; 1 green recipes, 0 blue recipes, 1 golden yellow recipes" in capsys.readouterr().out
+
+
+def test_transitive_reduction_drops_implied_edges_only_when_drawing():
+    edges = {("core", "hip"), ("hip", "lib"), ("core", "lib"), ("core", "tool")}
+    assert transitive_reduction(edges) == {("core", "hip"), ("hip", "lib"), ("core", "tool")}
+    recipes = {name: Path(f"recipes/{name}/recipe.yaml") for name in ("core", "hip", "lib", "tool")}
+    reduced = graph_dot(recipes, edges, Path("."), published={"core", "hip"})
+    assert '"core" -> "lib";' not in reduced
+    assert '"hip" -> "lib";' in reduced
+    # Readiness still sees the implied edge: lib waits on hip, not on core.
+    assert 'fillcolor="#f5b700"' in reduced.split('"lib" [')[1].split("\n")[0]
+    full = graph_dot(recipes, edges, Path("."), published={"core", "hip"}, reduce=False)
+    assert '"core" -> "lib";' in full
