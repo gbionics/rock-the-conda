@@ -19,7 +19,7 @@ index 421e840a55942b1b6b925c5d8dac17a5e0e4ad5a..c25466c2b33b26b159303383b6b72585
  
  # We compile with -Wl,--no-undefined in order to ensure that there are no undefined symbols,
 diff --git a/recipe/recipe.yaml b/recipe/recipe.yaml
-index 7e97e07a4056d76e9a7ecff4d92228e3c06121f9..a2a3de9b1143adc55dab66385ee13b8c6033092f 100644
+index c14762a08db777acd15683c86e8e0263663f4d9a..8697657534ffa540275f89974bdfac5e52bac631 100644
 --- a/recipe/recipe.yaml
 +++ b/recipe/recipe.yaml
 @@ -1,8 +1,9 @@
@@ -33,32 +33,31 @@ index 7e97e07a4056d76e9a7ecff4d92228e3c06121f9..a2a3de9b1143adc55dab66385ee13b8c
  recipe:
    name: flash-attn-split
    # Strip ".postX" from version number because these just indicate wheel rebuilds and
-@@ -14,17 +15,14 @@ source:
+@@ -14,16 +15,15 @@ source:
    - url: https://pypi.org/packages/source/f/flash-attn/flash_attn-${{ version }}.tar.gz
      sha256: d0f9f0b08a986cdeadbffcf5ec8b3a8f514366c68ad1853d3ab061bc83cc340b
    # Overwrite with a simpler build script that doesn't try to revend pre-compiled binaries
 -  - path: pyproject.toml
 -  - path: setup.py
--
 +  - if: cuda_compiler_version != "None"
 +    then:
 +      - path: pyproject.toml
 +      - path: setup.py
+ 
  build:
--  number: 1
+-  number: 2
 -  skip:
 -    - cuda_compiler_version == "None" or (not linux)
 -    # debugging skips below
 -    # - match(python, "<3.14")
 -    # - cuda_compiler_version == "12.9"
--
-+  number: 7
++  number: 8
 +  # Keep disabled until the ROCm Flash Attention build is ready.
 +  skip: true
+ 
  outputs:
    - staging:
-       name: flash-attn-build
-@@ -32,7 +30,10 @@ outputs:
+@@ -32,7 +32,10 @@ outputs:
        build:
          - ${{ compiler('c') }}
          - ${{ compiler('cxx') }}
@@ -70,7 +69,7 @@ index 7e97e07a4056d76e9a7ecff4d92228e3c06121f9..a2a3de9b1143adc55dab66385ee13b8c
          - ${{ stdlib('c') }}
          - ninja
          - patchelf
-@@ -41,25 +42,51 @@ outputs:
+@@ -41,25 +44,51 @@ outputs:
              - python
              - cross-python_${{ host_platform }}
              - pytorch
@@ -131,7 +130,7 @@ index 7e97e07a4056d76e9a7ecff4d92228e3c06121f9..a2a3de9b1143adc55dab66385ee13b8c
          file: build.sh
  
    - package:
-@@ -75,18 +102,41 @@ outputs:
+@@ -75,18 +104,41 @@ outputs:
        build:
          - ${{ compiler('c') }}
          - ${{ compiler('cxx') }}
@@ -178,7 +177,7 @@ index 7e97e07a4056d76e9a7ecff4d92228e3c06121f9..a2a3de9b1143adc55dab66385ee13b8c
      tests:
        - package_contents:
            files:
-@@ -109,16 +159,40 @@ outputs:
+@@ -109,16 +161,40 @@ outputs:
            - lib/python*/site-packages/fused_dense_lib.cpython-*.so
      requirements:
        build:
@@ -226,7 +225,7 @@ index 7e97e07a4056d76e9a7ecff4d92228e3c06121f9..a2a3de9b1143adc55dab66385ee13b8c
        run:
          - python
          - ${{ pin_subpackage('flash-attn', exact=True) }}
-@@ -142,15 +216,38 @@ outputs:
+@@ -142,15 +218,38 @@ outputs:
            - lib/python*/site-packages/dropout_layer_norm.cpython-*.so
      requirements:
        build:
@@ -271,7 +270,7 @@ index 7e97e07a4056d76e9a7ecff4d92228e3c06121f9..a2a3de9b1143adc55dab66385ee13b8c
        run:
          - python
          - ${{ pin_subpackage('flash-attn', exact=True) }}
-@@ -167,7 +264,7 @@ outputs:
+@@ -167,7 +266,7 @@ outputs:
  
  about:
    homepage: https://github.com/Dao-AILab/flash-attention
