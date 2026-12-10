@@ -1,5 +1,5 @@
 diff --git a/recipe/build.sh b/recipe/build.sh
-index 15f5af159df0aeb5aac3577903f31a1d2423951b..d0a437e08850eadf103b68e7a0ed7671758099de 100644
+index dc14610adfbd59a9b36aebf37a90a647d7844801..83e20e5d5aa1144ef15219bed9a20b2b58954d2d 100644
 --- a/recipe/build.sh
 +++ b/recipe/build.sh
 @@ -104,6 +104,10 @@ export PYTORCH_BLAS_USE_CBLAS_DOT=ON
@@ -71,14 +71,14 @@ index 15f5af159df0aeb5aac3577903f31a1d2423951b..d0a437e08850eadf103b68e7a0ed7671
      if [[ "$target_platform" == "linux-aarch64" ]]; then
          # https://github.com/pytorch/pytorch/pull/121975
 diff --git a/recipe/meta.yaml b/recipe/meta.yaml
-index 7a1ce0ea28483702e37ae9cd381e981cd37618c1..a6dde3d240326bb37922253d0c3ea84cef883e9d 100644
+index 62ee19371beba1e36d693b2ded655c457f0f0d09..e8d4477ff9cb4f29713e1aad148a6569617eadc8 100644
 --- a/recipe/meta.yaml
 +++ b/recipe/meta.yaml
 @@ -1,11 +1,11 @@
  # if you wish to build release candidate number X, append the version string with "-rcX"
- {% set version = "2.14.1" %}
--{% set build = 3 %}
-+{% set build = 7 %}
+ {% set version = "2.15.0" %}
+-{% set build = 2 %}
++{% set build = 6 %}
  
 -# Use a higher build number for the CUDA variant, to ensure that it's
 +# Use a higher build number for the GPU variants, to ensure that it's
@@ -89,7 +89,7 @@ index 7a1ce0ea28483702e37ae9cd381e981cd37618c1..a6dde3d240326bb37922253d0c3ea84c
  {% set build = build + 200 %}
  {% endif %}
  
-@@ -85,6 +85,8 @@ source:
+@@ -98,6 +98,8 @@ source:
  
  build:
    number: {{ build }}
@@ -98,12 +98,9 @@ index 7a1ce0ea28483702e37ae9cd381e981cd37618c1..a6dde3d240326bb37922253d0c3ea84c
    # This logic allows two rc variants to be defined in the conda_build_config, but only one to actually be built.
    # We want to be able to define two variants in the cbc so we can assign different labels to each in the upload channel
    # (by zipping is_rc with channel_targets). This prevents rc builds being used unless specifically requested.
-@@ -94,13 +96,15 @@ build:
+@@ -107,11 +109,13 @@ build:
    skip: true  # [is_rc]
  {% endif %}
-   # https://github.com/conda-forge/pytorch-cpu-feedstock/pull/557#issuecomment-6660054006
--  skip: true  # [not (osx and arm64)]
-+  skip: true  # [hip_compiler_version == "None" and not (osx and arm64)]
    string: cuda{{ cuda_compiler_version | replace('.', '') }}_{{ blas_impl }}_h{{ PKG_HASH }}_{{ build }}  # [cuda_compiler_version != "None"]
 -  string: cpu_{{ blas_impl }}_h{{ PKG_HASH }}_{{ build }}                                                 # [cuda_compiler_version == "None"]
 +  string: rocm{{ hip_compiler_version | replace('.', '') }}_{{ blas_impl }}_h{{ PKG_HASH }}_{{ build }}  # [hip_compiler_version != "None"]
@@ -116,7 +113,7 @@ index 7a1ce0ea28483702e37ae9cd381e981cd37618c1..a6dde3d240326bb37922253d0c3ea84c
    missing_dso_whitelist:
      - '*/libcuda.so.*'    # [linux]
      - '*/nvcuda.dll'      # [win]
-@@ -127,6 +131,7 @@ requirements:
+@@ -138,6 +142,7 @@ requirements:
      - {{ compiler('c') }}
      - {{ compiler('cxx') }}
      - {{ compiler('cuda') }}                 # [cuda_compiler_version != "None"]
@@ -124,7 +121,7 @@ index 7a1ce0ea28483702e37ae9cd381e981cd37618c1..a6dde3d240326bb37922253d0c3ea84c
      - arm-variant * {{ arm_variant_type }}   # [linux and aarch64 and cuda_compiler_version != "None"]
      - libuv                     # [win]
      - llvm-openmp
-@@ -139,6 +144,8 @@ requirements:
+@@ -150,6 +155,8 @@ requirements:
      - make      # [linux]
      - ccache    # [win]
      - m2-sed    # [win]
@@ -133,7 +130,7 @@ index 7a1ce0ea28483702e37ae9cd381e981cd37618c1..a6dde3d240326bb37922253d0c3ea84c
      - grep      # [unix]
      - rsync     # [unix]
    host:
-@@ -165,6 +172,27 @@ requirements:
+@@ -176,6 +183,27 @@ requirements:
      - nccl                  # [linux]
      - nccl <2.29            # [linux and cuda_compiler_version=="12.9" and arm_variant_type!="tegra"]
      - nvtx-c
@@ -161,7 +158,7 @@ index 7a1ce0ea28483702e37ae9cd381e981cd37618c1..a6dde3d240326bb37922253d0c3ea84c
      {% endif %}
      # other requirements
      - python 3.12
-@@ -197,14 +225,21 @@ requirements:
+@@ -208,14 +236,21 @@ requirements:
      - libblas * *{{ blas_impl }}        # [blas_impl == "mkl"]
      # cuda-cupti-dev used to be pinned too widely on Windows
      - {{ pin_compatible("cuda-cupti", max_pin="x.x.x") }}  # [win and cuda_compiler_version != "None"]
@@ -188,7 +185,7 @@ index 7a1ce0ea28483702e37ae9cd381e981cd37618c1..a6dde3d240326bb37922253d0c3ea84c
      # if using OpenBLAS, ensure that a version compatible with OpenMP is used
      # otherwise, we get the following warnings:
      # OpenBLAS Warning : Detect OpenMP Loop and this application may hang. Please rebuild the library with USE_OPENMP=1 option.
-@@ -221,6 +256,23 @@ test:
+@@ -232,6 +267,23 @@ test:
      - {{ compiler('cxx') }}
      # for CMake config to find cuda & nvrtc
      - {{ compiler('cuda') }}    # [cuda_compiler_version != "None"]
@@ -212,7 +209,7 @@ index 7a1ce0ea28483702e37ae9cd381e981cd37618c1..a6dde3d240326bb37922253d0c3ea84c
      - cuda-nvrtc-dev            # [cuda_compiler_version != "None"]
      - nvtx-c                    # [cuda_compiler_version != "None"]
      - cmake
-@@ -256,8 +308,12 @@ test:
+@@ -269,8 +321,12 @@ test:
  
      # test integrity of CMake metadata
      - cd cmake_test
@@ -227,7 +224,7 @@ index 7a1ce0ea28483702e37ae9cd381e981cd37618c1..a6dde3d240326bb37922253d0c3ea84c
  
  outputs:
    - name: libtorch
-@@ -266,10 +322,12 @@ outputs:
+@@ -279,10 +335,12 @@ outputs:
      script: bld.bat     # [win]
      build:
        string: cuda{{ cuda_compiler_version | replace('.', '') }}_{{ blas_impl }}_py{{ CONDA_PY }}_h{{ PKG_HASH }}_{{ build }}  # [cuda_compiler_version != "None"]
@@ -241,7 +238,7 @@ index 7a1ce0ea28483702e37ae9cd381e981cd37618c1..a6dde3d240326bb37922253d0c3ea84c
        run_exports:
          - {{ pin_subpackage('pytorch', max_pin='x.x') }}
          - {{ pin_subpackage('libtorch', max_pin='x.x') }}
-@@ -284,6 +342,7 @@ outputs:
+@@ -297,6 +355,7 @@ outputs:
          - {{ compiler('c') }}
          - {{ compiler('cxx') }}
          - {{ compiler('cuda') }}                 # [cuda_compiler_version != "None"]
@@ -249,7 +246,7 @@ index 7a1ce0ea28483702e37ae9cd381e981cd37618c1..a6dde3d240326bb37922253d0c3ea84c
          - arm-variant * {{ arm_variant_type }}   # [linux and aarch64 and cuda_compiler_version != "None"]
          - cmake
          - ninja
-@@ -319,6 +378,27 @@ outputs:
+@@ -332,6 +391,27 @@ outputs:
          - nccl                  # [linux]
          - nccl <2.29            # [linux and cuda_compiler_version=="12.9" and arm_variant_type!="tegra"]
          - nvtx-c
@@ -277,7 +274,7 @@ index 7a1ce0ea28483702e37ae9cd381e981cd37618c1..a6dde3d240326bb37922253d0c3ea84c
          {% endif %}
          # other requirements
          - python
-@@ -351,7 +431,9 @@ outputs:
+@@ -364,7 +444,9 @@ outputs:
          - llvm-openmp
          - libblas * *{{ blas_impl }}        # [blas_impl == "mkl"]
          - nomkl                             # [blas_impl != "mkl"]
@@ -288,7 +285,7 @@ index 7a1ce0ea28483702e37ae9cd381e981cd37618c1..a6dde3d240326bb37922253d0c3ea84c
          # avoid that people without GPUs needlessly download ~0.5-1GB
          - __cuda                            # [cuda_compiler_version != "None"]
          - python
-@@ -372,19 +454,29 @@ outputs:
+@@ -385,19 +467,29 @@ outputs:
          - {{ pin_compatible("cuda-cupti", max_pin="x.x.x") }}  # [win and cuda_compiler_version != "None"]
        run_constrained:
          # https://github.com/conda-forge/pytorch-cpu-feedstock/issues/65
@@ -323,7 +320,7 @@ index 7a1ce0ea28483702e37ae9cd381e981cd37618c1..a6dde3d240326bb37922253d0c3ea84c
        detect_binary_files_with_prefix: false
      requirements:
        host:
-@@ -392,13 +484,31 @@ outputs:
+@@ -405,13 +497,31 @@ outputs:
          - python
        run:
          - pytorch {{ version }} cuda*_{{ blas_impl }}_py{{ CONDA_PY }}*{{ build }}   # [cuda_compiler_version != "None"]
@@ -356,7 +353,7 @@ index 7a1ce0ea28483702e37ae9cd381e981cd37618c1..a6dde3d240326bb37922253d0c3ea84c
          - ninja
          - boto3
          - hypothesis
-@@ -454,6 +564,7 @@ outputs:
+@@ -470,6 +580,7 @@ outputs:
          - python -c "import torch; assert torch.backends.cudnn.is_available()"      # [cuda_compiler_version != "None"]
          - python -c "import torch; assert torch.backends.cudnn.enabled"             # [cuda_compiler_version != "None"]
          - python -c "import torch; assert torch.version.cuda is not None"           # [cuda_compiler_version != "None"]
@@ -364,7 +361,7 @@ index 7a1ce0ea28483702e37ae9cd381e981cd37618c1..a6dde3d240326bb37922253d0c3ea84c
  
          # python-version-specific library (default location in SP_DIR symlinks back to this)
          - test -f $PREFIX/lib/libtorch_python${SHLIB_EXT}           # [unix]
-@@ -553,36 +664,36 @@ outputs:
+@@ -572,36 +683,36 @@ outputs:
          # https://github.com/conda-forge/pytorch-cpu-feedstock/pull/318#issuecomment-2620080859
          {% set skips = skips ~ " or test_mutable_custom_op_fixed_layout" %}
          # trivial accuracy problems
@@ -421,7 +418,7 @@ index 7a1ce0ea28483702e37ae9cd381e981cd37618c1..a6dde3d240326bb37922253d0c3ea84c
          # these tests are failing with low -n values
          {% set skips = skips ~ " or test_base_does_not_require_grad_mode_nothing" %}    # [not win]
          {% set skips = skips ~ " or test_base_does_not_require_grad_mode_warn" %}       # [not win]
-@@ -638,6 +749,13 @@ outputs:
+@@ -657,6 +768,13 @@ outputs:
          {% set skips = skips ~ " or test_cpp_warnings_have_python_context_cuda" %}
          # "Attempt to trace generator"
          {% set skips = skips ~ " or test_lite_regional_compile_flex_attention_cuda" %}
@@ -435,7 +432,7 @@ index 7a1ce0ea28483702e37ae9cd381e981cd37618c1..a6dde3d240326bb37922253d0c3ea84c
          # Regressions in 2.11.0
          {% set skips = skips ~ " or test_compile_dyn_quant_matmul_4bit" %}               # [win and cuda_compiler_version == "13.0"]
          {% set skips = skips ~ " or test__int8_mm_m" %}                                  # [win and cuda_compiler_version == "13.0"]
-@@ -655,10 +773,15 @@ outputs:
+@@ -682,10 +800,15 @@ outputs:
          - set ONEDNN_VERBOSE=all        # [win]
          # reduced paralellism to avoid OOM for CUDA builds
          {% set jobs = "-n 2" %}
@@ -453,7 +450,7 @@ index 7a1ce0ea28483702e37ae9cd381e981cd37618c1..a6dde3d240326bb37922253d0c3ea84c
  
          # regression test for https://github.com/conda-forge/pytorch-cpu-feedstock/issues/329, where we picked up
          # duplicate `.pyc` files due to newest py-ver (3.14) in the build environment not matching the one in host;
-@@ -667,32 +790,40 @@ outputs:
+@@ -694,32 +817,40 @@ outputs:
          - if exist %SP_DIR%\functorch\__pycache__\__init__.cpython-314.pyc exit 1   # [py!=314 and win]
  
          # test integrity of CMake metadata and ensure that THPLayoutType is visible as a symbol from libtorch_python

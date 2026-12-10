@@ -43,14 +43,14 @@ index 1e2096d626215442b219947a458861f5b5ff6c0b..66ef90fa77b8c52913105200960c9fb3
  
  # disabled by default but with a TODO to "enable by default"
 diff --git a/recipe/recipe.yaml b/recipe/recipe.yaml
-index 770e86a198e1c06c9ec7ca9f8df799876b501bb5..87d1bd151816d7fabe6c1c65bf135616011759bf 100644
+index 4ca22805838bdae3e67ca21ae7cbb43ec795cc1a..7b39053d457eb77ecab95281313c0b1884ac694e 100644
 --- a/recipe/recipe.yaml
 +++ b/recipe/recipe.yaml
 @@ -1,11 +1,11 @@
  context:
    version: "0.29.2"
--  build_number: 0
-+  build_number: 1
+-  build_number: 1
++  build_number: 2
    # see github.com/conda-forge/conda-forge.github.io/issues/1059 for naming discussion
 -  # torchvision requires that CUDA major and minor versions match with pytorch
 +  # torchvision requires that GPU backend versions match with pytorch
@@ -113,7 +113,7 @@ index 770e86a198e1c06c9ec7ca9f8df799876b501bb5..87d1bd151816d7fabe6c1c65bf135616
          - libjpeg-turbo
          - libpng
          - libwebp
-@@ -235,7 +260,9 @@ outputs:
+@@ -237,7 +262,9 @@ outputs:
                else:
                  # reduce modules in emulation
                  - 'modules = ["test/test_functional_tensor.py", "test/test_image.py"]'
